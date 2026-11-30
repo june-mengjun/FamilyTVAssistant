@@ -1,0 +1,51 @@
+name: FamilyTVAssistant
+options:
+  bundleIdPrefix: org.example
+  deploymentTarget:
+    iOS: "15.0"
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    CODE_SIGN_STYLE: Automatic
+targets:
+  FamilyTVCore:
+    type: framework
+    platform: iOS
+    sources:
+      - path: Sources/FamilyTVCore
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: org.example.familytvassistant.core
+        DEFINES_MODULE: YES
+        GENERATE_INFOPLIST_FILE: YES
+        SKIP_INSTALL: YES
+  FamilyTVAssistant:
+    type: application
+    platform: iOS
+    sources:
+      - path: iOSApp
+    dependencies:
+      - target: FamilyTVCore
+    info:
+      path: iOSApp/Info.plist
+      properties:
+        CFBundleDisplayName: 家庭电视语音投屏
+        UILaunchScreen: {}
+        NSMicrophoneUsageDescription: 需要使用麦克风听取您想播放的节目。
+        NSSpeechRecognitionUsageDescription: 需要将您的语音转换成节目名称。
+        NSLocalNetworkUsageDescription: 需要在家庭局域网中连接电视并控制播放。
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
+        UIRequiresFullScreen: true
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+        UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: org.example.familytvassistant
+        PRODUCT_NAME: FamilyTVAssistant
+        TARGETED_DEVICE_FAMILY: "1,2"
