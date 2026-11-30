@@ -14,14 +14,73 @@ public enum NativeTVError: Error, LocalizedError {
     }
 }
 
+/// Remembers the last address whose application list contained the receiver.
+@MainActor
+public final class NativeTVApplicationVerification {
+    private static let key = "family.nativeVerifiedTelevisionIP"
+    private let defaults: UserDefaults
+
+    public init(defaults: UserDefaults = .standard) { self.defaults = defaults }
+
+    func contains(_ address: String) -> Bool {
+        defaults.string(forKey: Self.key) == address
+    }
+
+    func remember(_ address: String) {
+        defaults.set(address, forKey: Self.key)
+    }
+
+    func invalidate(_ address: String) {
+        if contains(address) { reset() }
+    }
+
+    public func reset() {
+        defaults.removeObject(forKey: Self.key)
+    }
+}
+
 /// Experimental, private-LAN only. No generic shell API, RSA key import, or auth bypass.
 public struct NativeTVController: Sendable {
     public let televisionIP: String
-    public init(televisionIP: String) { self.televisionIP = televisionIP }
+    private let verification: NativeTVApplicationVerification?
+
+    public init(televisionIP: String, verification: NativeTVApplicationVerification? = nil) {
+        self.televisionIP = televisionIP
+        self.verification = verification
+    }
 
     public func check() async throws {
-        let data = try await LetvAppLauncher.request(ip: televisionIP, launch: false)
-        try LetvAppLauncher.validateApplicationList(data)
+        guard let ip = TelevisionAddress.normalized(televisionIP) else { throw NativeTVError.connection }
+        try await checkApplicationList(ip: ip, request: LetvAppLauncher.request)
+    }
+
+    private func checkApplicationList(
+        ip: String, request: @Sendable (String, Bool) async throws -> Data
+    ) async throws {
+        do {
+            let data = try await request(ip, false)
+            try Task.checkCancellation()
+            try LetvAppLauncher.validateApplicationList(data)
+            await verification?.remember(ip)
+        } catch {
+            if !Task.isCancelled { await verification?.invalidate(ip) }
+            throw error
+        }
+    }
+
+    func launchReceiver(
+        ip: String, request: @Sendable (String, Bool) async throws -> Data = LetvAppLauncher.request
+    ) async throws {
+        if await verification?.contains(ip) != true {
+            try await checkApplicationList(ip: ip, request: request)
+        }
+        try Task.checkCancellation()
+        do {
+            _ = try await request(ip, true)
+        } catch {
+            if !Task.isCancelled { await verification?.invalidate(ip) }
+            throw error
+        }
     }
 
     public func play(_ item: ContentItem, testing: Bool = false,
@@ -40,10 +99,7 @@ public struct NativeTVController: Sendable {
         let payload = try NVAProtocol.playURLPayload(url: url, title: item.title)
         try Task.checkCancellation()
         diagnostic("native.home.start")
-        // Verify the saved television exposes the expected app before launch.
-        // No ADB fallback, shell command, or automatic launch retry.
-        try await check()
-        _ = try await LetvAppLauncher.request(ip: ip, launch: true)
+        try await launchReceiver(ip: ip)
         diagnostic("native.home.accepted")
         // Retry only the connection while the receiver starts. Once any PlayUrl
         // is sent, failure is ambiguous and must not automatically replay it.
@@ -85,10 +141,17 @@ public struct NativeTVController: Sendable {
             try connected.play(payload)
             diagnostic("native.playurl.ack")
         }
-        try await withTaskCancellationHandler {
-            try await worker.value
-            try Task.checkCancellation()
-        } onCancel: { worker.cancel() }
+        do {
+            try await withTaskCancellationHandler {
+                try await worker.value
+                try Task.checkCancellation()
+            } onCancel: { worker.cancel() }
+        } catch {
+            // A failed receiver connection or reply makes the saved check stale.
+            // The next user request checks the list again.
+            if !Task.isCancelled { await verification?.invalidate(ip) }
+            throw error
+        }
     }
 
     /// Ask the receiver to stop its projection session; never force-stop the

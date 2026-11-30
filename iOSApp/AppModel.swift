@@ -13,6 +13,7 @@ final class AppModel: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
     private let speech = SpeechRecognizer()
     private let matcher = IntentMatcher()
     private let resolver = BilibiliResolver()
+    private let nativeVerification = NativeTVApplicationVerification()
     // Inert placeholder; every network entry point requires a configured private IP.
     private var television = DLNAController(televisionIP: "127.0.0.1")
     @Published private(set) var televisionIP = ""
@@ -190,6 +191,8 @@ final class AppModel: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
         guard let address = TelevisionAddress.normalized(input) else {
             return "请输入局域网 IPv4 地址，例如 10.23.45.67；不要填写网址或端口。"
         }
+        guard address != televisionIP else { return "已保存：\(address)" }
+        nativeVerification.reset()
         televisionIP = address
         television = DLNAController(televisionIP: address)
         UserDefaults.standard.set(address, forKey: "family.televisionIP")
@@ -220,7 +223,8 @@ final class AppModel: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
             }
             #endif
             if nativePlayback {
-                try await NativeTVController(televisionIP: checkIP).check()
+                let verification = checkIP == televisionIP ? nativeVerification : nil
+                try await NativeTVController(televisionIP: checkIP, verification: verification).check()
                 connectionCheck = "电视启动服务可连接，已找到云视听；无需开启 ADB。检查不会改变当前播放，实际点播仍需验证。"
                 record(attempt, "check.native.success")
             } else {
@@ -393,7 +397,8 @@ final class AppModel: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
         }
         if nativePlayback {
             record(attempt, "native.launch.start")
-            try await NativeTVController(televisionIP: televisionIP).play(item, testing: testing) { [weak self] event in
+            let controller = NativeTVController(televisionIP: televisionIP, verification: nativeVerification)
+            try await controller.play(item, testing: testing) { [weak self] event in
                 Task { @MainActor in self?.record(attempt, event) }
             }
             record(attempt, "native.launch.accepted")
